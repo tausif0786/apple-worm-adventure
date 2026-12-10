@@ -1,16 +1,9 @@
-
 import levelData from "../data/levels/levelData.js";
 
 const errors = [];
 const warnings = [];
 
-const validDifficulties = [
-  "tutorial",
-  "easy",
-  "medium",
-  "hard",
-  "expert"
-];
+const validDifficulties = ["tutorial", "easy", "medium", "hard", "expert"];
 
 const validObjectives = [
   "reach_portal",
@@ -19,7 +12,7 @@ const validObjectives = [
   "key_gate",
   "limited_moves",
   "perfect_route",
-  "rescue"
+  "rescue",
 ];
 
 const validObstacleTypes = [
@@ -27,7 +20,7 @@ const validObstacleTypes = [
   "spike",
   "pit",
   "locked_gate",
-  "moving_block"
+  "moving_block",
 ];
 
 const getKey = (position) => `${position.x},${position.y}`;
@@ -46,13 +39,80 @@ const isInsideGrid = (position, rows, columns) => {
 const checkPosition = (position, label, level, rows, columns) => {
   if (!isInsideGrid(position, rows, columns)) {
     errors.push(
-      `Level ${level.levelId}: ${label} has invalid position (${position?.x}, ${position?.y})`
+      `Level ${level.levelId}: ${label} has invalid position (${position?.x}, ${position?.y})`,
     );
     return false;
   }
 
   return true;
 };
+
+export function isLevelSolvable(level) {
+  const rows = level.grid?.rows || 8;
+  const cols = level.grid?.columns || 8;
+  const blocked = new Set();
+
+  for (const obs of level.obstacles || []) {
+    if (["wall", "spike", "pit"].includes(obs.type)) {
+      blocked.add(`${obs.position.x},${obs.position.y}`);
+    }
+  }
+
+  const apples = level.apples || [];
+  const fullMask = (1 << apples.length) - 1;
+  const startKey = `${level.wormStart.x},${level.wormStart.y},0`;
+  const queue = [
+    { x: level.wormStart.x, y: level.wormStart.y, mask: 0, steps: 0 },
+  ];
+  const visited = new Set([startKey]);
+  const dirs = [
+    { x: 0, y: -1 },
+    { x: 0, y: 1 },
+    { x: -1, y: 0 },
+    { x: 1, y: 0 },
+  ];
+
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (cur.steps > level.moveLimit) continue;
+
+    if (
+      cur.mask === fullMask &&
+      cur.x === level.portal.x &&
+      cur.y === level.portal.y
+    ) {
+      return { solvable: true, minSteps: cur.steps };
+    }
+
+    for (const d of dirs) {
+      const nx = cur.x + d.x;
+      const ny = cur.y + d.y;
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+      if (blocked.has(`${nx},${ny}`)) continue;
+
+      let nextMask = cur.mask;
+      apples.forEach((a, idx) => {
+        if (a.x === nx && a.y === ny) nextMask |= 1 << idx;
+      });
+
+      if (
+        nx === level.portal.x &&
+        ny === level.portal.y &&
+        nextMask !== fullMask
+      ) {
+        continue;
+      }
+
+      const stateKey = `${nx},${ny},${nextMask}`;
+      if (!visited.has(stateKey)) {
+        visited.add(stateKey);
+        queue.push({ x: nx, y: ny, mask: nextMask, steps: cur.steps + 1 });
+      }
+    }
+  }
+
+  return { solvable: false, minSteps: -1 };
+}
 
 const validateLevels = () => {
   console.log("\n========== LEVEL VALIDATION ==========\n");
@@ -115,7 +175,7 @@ const validateLevels = () => {
       "Worm start",
       level,
       rows,
-      columns
+      columns,
     );
 
     const portalValid = checkPosition(
@@ -123,7 +183,7 @@ const validateLevels = () => {
       "Portal",
       level,
       rows,
-      columns
+      columns,
     );
 
     const occupiedPositions = new Map();
@@ -137,7 +197,7 @@ const validateLevels = () => {
 
       if (occupiedPositions.has(key)) {
         errors.push(
-          `Level ${id}: ${label} overlaps with ${occupiedPositions.get(key)} at (${key}).`
+          `Level ${id}: ${label} overlaps with ${occupiedPositions.get(key)} at (${key}).`,
         );
       } else {
         occupiedPositions.set(key, label);
@@ -160,7 +220,7 @@ const validateLevels = () => {
         `Apple ${index + 1}`,
         level,
         rows,
-        columns
+        columns,
       );
 
       if (!valid) continue;
@@ -180,7 +240,7 @@ const validateLevels = () => {
     for (const [index, obstacle] of (level.obstacles || []).entries()) {
       if (!validObstacleTypes.includes(obstacle.type)) {
         errors.push(
-          `Level ${id}: Invalid obstacle type at obstacle ${index + 1}.`
+          `Level ${id}: Invalid obstacle type at obstacle ${index + 1}.`,
         );
       }
 
@@ -189,7 +249,7 @@ const validateLevels = () => {
         `Obstacle ${index + 1}`,
         level,
         rows,
-        columns
+        columns,
       );
 
       if (!valid) continue;
@@ -204,11 +264,9 @@ const validateLevels = () => {
       addPosition(obstacle.position, `Obstacle ${index + 1}`);
     }
 
-    if (
-      ["collect", "length", "key_gate", "rescue"].includes(level.objective)
-    ) {
+    if (["collect", "length", "key_gate", "rescue"].includes(level.objective)) {
       warnings.push(
-        `Level ${id}: Objective "${level.objective}" needs additional gameplay target data.`
+        `Level ${id}: Objective "${level.objective}" needs additional gameplay target data.`,
       );
     }
   }
@@ -217,6 +275,14 @@ const validateLevels = () => {
     if (!levelIds.has(id)) {
       errors.push(`Missing level ID: ${id}`);
     }
+  }
+
+  const unsolvable = levelData.filter((lvl) => !isLevelSolvable(lvl).solvable);
+  console.log("Unsolvable Levels:", unsolvable.length);
+  if (unsolvable.length > 0) {
+    unsolvable.forEach((lvl) =>
+      errors.push(`Level ${lvl.levelId}: Failed BFS solvability check.`),
+    );
   }
 
   console.log("Total Levels:", levelData.length);
@@ -248,8 +314,75 @@ const validateLevels = () => {
   }
 
   console.log(
-    "Note: Structural validation does not prove gameplay solvability."
+    "Note: Structural validation does not prove gameplay solvability.",
   );
 };
+
+export function isLevelSolvable(level) {
+  const rows = level.grid?.rows || 8;
+  const cols = level.grid?.columns || 8;
+  const blocked = new Set();
+
+  for (const obs of level.obstacles || []) {
+    if (["wall", "spike", "pit"].includes(obs.type)) {
+      blocked.add(`${obs.position.x},${obs.position.y}`);
+    }
+  }
+
+  const apples = level.apples || [];
+  const fullMask = (1 << apples.length) - 1;
+  const startKey = `${level.wormStart.x},${level.wormStart.y},0`;
+  const queue = [
+    { x: level.wormStart.x, y: level.wormStart.y, mask: 0, steps: 0 },
+  ];
+  const visited = new Set([startKey]);
+  const dirs = [
+    { x: 0, y: -1 },
+    { x: 0, y: 1 },
+    { x: -1, y: 0 },
+    { x: 1, y: 0 },
+  ];
+
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (cur.steps > level.moveLimit) continue;
+
+    if (
+      cur.mask === fullMask &&
+      cur.x === level.portal.x &&
+      cur.y === level.portal.y
+    ) {
+      return { solvable: true, minSteps: cur.steps };
+    }
+
+    for (const d of dirs) {
+      const nx = cur.x + d.x;
+      const ny = cur.y + d.y;
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+      if (blocked.has(`${nx},${ny}`)) continue;
+
+      let nextMask = cur.mask;
+      apples.forEach((a, idx) => {
+        if (a.x === nx && a.y === ny) nextMask |= 1 << idx;
+      });
+
+      if (
+        nx === level.portal.x &&
+        ny === level.portal.y &&
+        nextMask !== fullMask
+      ) {
+        continue;
+      }
+
+      const stateKey = `${nx},${ny},${nextMask}`;
+      if (!visited.has(stateKey)) {
+        visited.add(stateKey);
+        queue.push({ x: nx, y: ny, mask: nextMask, steps: cur.steps + 1 });
+      }
+    }
+  }
+
+  return { solvable: false, minSteps: -1 };
+}
 
 validateLevels();
