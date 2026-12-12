@@ -17,9 +17,9 @@ const hasPos = (list = [], row, col) =>
 const inGrid = (row, col) =>
   row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE;
 
-// Allows snake to slither freely past platform edges into open space
+// Allows snake to slither slightly past platform edges before gravity drops it
 const inPlayArea = (row, col) =>
-  row >= -3 && row < GRID_SIZE + 2 && col >= -8 && col < GRID_SIZE + 8;
+  row >= -2 && row < GRID_SIZE + 2 && col >= -4 && col < GRID_SIZE + 4;
 
 function hasWormSupport(worm, state) {
   return worm.some((seg) => {
@@ -36,19 +36,34 @@ function hasWormSupport(worm, state) {
   });
 }
 
-function settleBlocks(blocks, state, worm) {
+function settleBlocks(blocks, pits, state, worm) {
   const settled = cloneList(blocks);
+  const remainingPits = cloneList(pits);
   let moved = true;
+
   while (moved) {
     moved = false;
     for (let i = settled.length - 1; i >= 0; i -= 1) {
       const b = settled[i];
       const nextRow = b.row + 1;
-      if (nextRow >= GRID_SIZE + 2) {
+
+      // Block drops into a pit -> plugs the pit to form a solid bridge!
+      const pitIdx = remainingPits.findIndex(
+        (p) => p.row === nextRow && p.col === b.col,
+      );
+      if (pitIdx !== -1) {
+        b.row = nextRow;
+        remainingPits.splice(pitIdx, 1);
+        moved = true;
+        continue;
+      }
+
+      if (nextRow >= GRID_SIZE) {
         settled.splice(i, 1);
         moved = true;
         continue;
       }
+
       const blockedBelow =
         hasPos(state.platforms, nextRow, b.col) ||
         hasPos(state.breakableBlocks, nextRow, b.col) ||
@@ -63,7 +78,8 @@ function settleBlocks(blocks, state, worm) {
       }
     }
   }
-  return settled;
+
+  return { blocks: settled, pits: remainingPits };
 }
 
 function isObjectiveMet(state, worm) {
@@ -77,23 +93,37 @@ function isObjectiveMet(state, worm) {
   return true;
 }
 
-function computeHintPath(state) {
-  const startKey = `${state.worm[0].row},${state.worm[0].col},${state.collected},${state.lockedGates.length},${state.rescueTarget ? 1 : 0}`;
-  const queue = [
-    {
-      worm: cloneList(state.worm),
-      apples: cloneList(state.apples),
-      collected: state.collected,
-      lockedGates: cloneList(state.lockedGates),
-      keyItem: state.keyItem ? { ...state.keyItem } : null,
-      rescueTarget: state.rescueTarget ? { ...state.rescueTarget } : null,
-      path: [],
-    },
-  ];
-  const visited = new Set([startKey]);
-  let iterations = 0;
+function serializeSolverState(sim) {
+  const w = sim.worm.map((s) => `${s.row},${s.col}`).join(";");
+  const a = sim.apples.map((x) => `${x.row},${x.col}`).join(";");
+  const b = sim.blocks.map((x) => `${x.row},${x.col}`).join(";");
+  const p = sim.pits.map((x) => `${x.row},${x.col}`).join(";");
+  return `${w}|${a}|${b}|${p}|${sim.lockedGates.length}|${sim.rescueTarget ? 1 : 0}`;
+}
 
-  while (queue.length > 0 && iterations < 900) {
+function computeHintPath(state) {
+  if (!state?.worm?.length || !state?.portal) return [];
+
+  const initialSim = {
+    worm: cloneList(state.worm),
+    apples: cloneList(state.apples),
+    blocks: cloneList(state.blocks),
+    pits: cloneList(state.pits),
+    collected: state.collected,
+    lockedGates: cloneList(state.lockedGates),
+    keyItem: state.keyItem ? { ...state.keyItem } : null,
+    rescueTarget: state.rescueTarget ? { ...state.rescueTarget } : null,
+    moves: state.moves,
+    moveLimit: state.moveLimit,
+    path: [],
+  };
+
+  const queue = [initialSim];
+  const visited = new Set([serializeSolverState(initialSim)]);
+  let iterations = 0;
+  const MAX_ITERATIONS = 10000;
+
+  while (queue.length > 0 && iterations < MAX_ITERATIONS) {
     iterations += 1;
     const curr = queue.shift();
     const head = curr.worm[0];
@@ -102,58 +132,142 @@ function computeHintPath(state) {
       samePos(head, state.portal) &&
       curr.collected >= state.targetAppleCount &&
       curr.lockedGates.length === 0 &&
-      !curr.rescueTarget
+      !curr.rescueTarget &&
+      (state.objective !== "length" ||
+        curr.worm.length >= (state.targetLength || 4))
     ) {
       return curr.path;
     }
 
+    if (curr.moves >= curr.moveLimit) continue;
+
     for (const [dirName, delta] of Object.entries(DIRS)) {
-      const nr = head.row + delta.dr;
-      const nc = head.col + delta.dc;
+      let nr = head.row + delta.dr;
+      let nc = head.col + delta.dc;
+
       if (!inGrid(nr, nc)) continue;
       if (
         hasPos(state.platforms, nr, nc) ||
         hasPos(state.breakableBlocks, nr, nc) ||
-        hasPos(state.blocks, nr, nc) ||
         hasPos(state.spikes, nr, nc) ||
+        hasPos(curr.pits, nr, nc) ||
         hasPos(curr.lockedGates, nr, nc)
       ) {
         continue;
       }
 
+      // Horizontal-only block push simulation
+      let nextBlocks = cloneList(curr.blocks);
+      let nextPits = cloneList(curr.pits);
+      const blkIdx = nextBlocks.findIndex((b) => b.row === nr && b.col === nc);
+      if (blkIdx !== -1) {
+        if (delta.dr !== 0) continue;
+        const pr = nr;
+        const pc = nc + delta.dc;
+        if (!inGrid(pr, pc)) continue;
+        const pushBlocked =
+          hasPos(state.platforms, pr, pc) ||
+          hasPos(state.breakableBlocks, pr, pc) ||
+          hasPos(nextBlocks, pr, pc) ||
+          hasPos(curr.lockedGates, pr, pc) ||
+          hasPos(state.spikes, pr, pc) ||
+          hasPos(curr.apples, pr, pc) ||
+          hasPos(curr.worm, pr, pc) ||
+          samePos(state.portal, { row: pr, col: pc });
+        if (pushBlocked) continue;
+        nextBlocks[blkIdx] = { row: pr, col: pc };
+      }
+
       const appleIdx = curr.apples.findIndex(
         (a) => a.row === nr && a.col === nc,
       );
-      const willGrow = appleIdx !== -1;
-      const bodyToCheck = willGrow ? curr.worm : curr.worm.slice(0, -1);
+      const ateApple = appleIdx !== -1 ? curr.apples[appleIdx] : null;
+      const bodyToCheck = ateApple ? curr.worm : curr.worm.slice(0, -1);
       if (hasPos(bodyToCheck, nr, nc)) continue;
 
-      let nextWorm = [{ row: nr, col: nc }, ...bodyToCheck];
+      // Teleporter simulation
+      const enteredTp = (state.teleporters || []).find(
+        (t) => t.row === nr && t.col === nc,
+      );
+      if (enteredTp && state.teleporters.length > 1) {
+        const exitTp =
+          state.teleporters.find((t) => t.row !== nr || t.col !== nc) ||
+          enteredTp;
+        nr = exitTp.row;
+        nc = exitTp.col;
+      }
+
+      let nextWorm = [{ row: nr, col: nc }, ...cloneList(bodyToCheck)];
+      if (ateApple?.type === "mega") {
+        nextWorm.push({ ...nextWorm[nextWorm.length - 1] });
+      }
+
+      // Ice slide simulation
+      if (hasPos(state.iceTiles || [], nr, nc)) {
+        const sr = nr + delta.dr;
+        const sc = nc + delta.dc;
+        if (
+          inGrid(sr, sc) &&
+          !hasPos(state.platforms, sr, sc) &&
+          !hasPos(state.breakableBlocks, sr, sc) &&
+          !hasPos(nextBlocks, sr, sc) &&
+          !hasPos(curr.lockedGates, sr, sc) &&
+          !hasPos(nextWorm, sr, sc)
+        ) {
+          nextWorm = [{ row: sr, col: sc }, ...nextWorm.slice(0, -1)];
+        }
+      }
+
+      const headAfter = nextWorm[0];
+      if (
+        hasPos(state.spikes, headAfter.row, headAfter.col) ||
+        hasPos(nextPits, headAfter.row, headAfter.col)
+      ) {
+        continue;
+      }
+
       const nextApples = cloneList(curr.apples);
       let nextCollected = curr.collected;
-      if (willGrow) {
+      let nextMoveLimit = curr.moveLimit;
+      if (ateApple) {
         nextApples.splice(appleIdx, 1);
         nextCollected += 1;
+        if (ateApple.type === "time") nextMoveLimit += 5;
+        if (ateApple.type === "mystery") nextMoveLimit += 2;
       }
 
       let nextKey = curr.keyItem ? { ...curr.keyItem } : null;
       let nextGates = cloneList(curr.lockedGates);
-      if (nextKey && samePos({ row: nr, col: nc }, nextKey)) {
+      if (nextKey && samePos(headAfter, nextKey)) {
         nextKey = null;
         nextGates = [];
       }
 
       let nextRescue = curr.rescueTarget ? { ...curr.rescueTarget } : null;
-      if (nextRescue && samePos({ row: nr, col: nc }, nextRescue)) {
+      if (nextRescue && samePos(headAfter, nextRescue)) {
         nextRescue = null;
       }
+
+      const settledRes = settleBlocks(
+        nextBlocks,
+        nextPits,
+        {
+          platforms: state.platforms,
+          breakableBlocks: state.breakableBlocks,
+          apples: nextApples,
+          portal: state.portal,
+        },
+        nextWorm,
+      );
+      nextBlocks = settledRes.blocks;
+      nextPits = settledRes.pits;
 
       let fellOut = false;
       while (
         !samePos(nextWorm[0], state.portal) &&
         !hasWormSupport(nextWorm, {
           platforms: state.platforms,
-          blocks: state.blocks,
+          blocks: nextBlocks,
           breakableBlocks: state.breakableBlocks,
           apples: nextApples,
           portal: state.portal,
@@ -164,29 +278,61 @@ function computeHintPath(state) {
           fellOut = true;
           break;
         }
-        if (nextWorm.some((s) => hasPos(state.spikes, s.row, s.col))) {
+        if (
+          nextWorm.some(
+            (s) =>
+              hasPos(state.spikes, s.row, s.col) ||
+              hasPos(nextPits, s.row, s.col),
+          )
+        ) {
           fellOut = true;
           break;
+        }
+        const fallAppleIdx = nextApples.findIndex((a) =>
+          samePos(a, nextWorm[0]),
+        );
+        if (fallAppleIdx !== -1) {
+          const fApple = nextApples[fallAppleIdx];
+          nextApples.splice(fallAppleIdx, 1);
+          nextCollected += 1;
+          nextWorm.push({ ...nextWorm[nextWorm.length - 1] });
+          if (fApple.type === "time") nextMoveLimit += 5;
+        }
+        if (nextKey && samePos(nextWorm[0], nextKey)) {
+          nextKey = null;
+          nextGates = [];
+        }
+        if (nextRescue && samePos(nextWorm[0], nextRescue)) {
+          nextRescue = null;
         }
       }
       if (fellOut) continue;
 
-      const nextPath = [...curr.path, { row: nr, col: nc, direction: dirName }];
-      const visitKey = `${nextWorm[0].row},${nextWorm[0].col},${nextCollected},${nextGates.length},${nextRescue ? 1 : 0}`;
+      const nextSim = {
+        worm: nextWorm,
+        apples: nextApples,
+        blocks: nextBlocks,
+        pits: nextPits,
+        collected: nextCollected,
+        lockedGates: nextGates,
+        keyItem: nextKey,
+        rescueTarget: nextRescue,
+        moves: curr.moves + 1,
+        moveLimit: nextMoveLimit,
+        path: [
+          ...curr.path,
+          { row: headAfter.row, col: headAfter.col, direction: dirName },
+        ],
+      };
+
+      const visitKey = serializeSolverState(nextSim);
       if (!visited.has(visitKey)) {
         visited.add(visitKey);
-        queue.push({
-          worm: nextWorm,
-          apples: nextApples,
-          collected: nextCollected,
-          lockedGates: nextGates,
-          keyItem: nextKey,
-          rescueTarget: nextRescue,
-          path: nextPath,
-        });
+        queue.push(nextSim);
       }
     }
   }
+
   return [];
 }
 
@@ -197,6 +343,7 @@ const createCheckpointSnapshot = (state) => ({
   blocks: cloneList(state.blocks),
   breakableBlocks: cloneList(state.breakableBlocks),
   spikes: cloneList(state.spikes),
+  pits: cloneList(state.pits),
   lockedGates: cloneList(state.lockedGates),
   keyItem: state.keyItem ? { ...state.keyItem } : null,
   rescueTarget: state.rescueTarget ? { ...state.rescueTarget } : null,
@@ -205,14 +352,22 @@ const createCheckpointSnapshot = (state) => ({
   score: state.score,
 });
 
+function resolveInitialWorm(levelConfig) {
+  if (Array.isArray(levelConfig.worm) && levelConfig.worm.length > 0) {
+    return cloneList(levelConfig.worm);
+  }
+  const start = levelConfig.wormStart || { row: 6, col: 2 };
+  const dir = levelConfig.direction || "right";
+  const stepBack = dir === "left" ? 1 : -1;
+  return [
+    { row: start.row, col: start.col },
+    { row: start.row, col: start.col + stepBack },
+    { row: start.row, col: start.col + stepBack * 2 },
+  ];
+}
+
 export function createInitialGameState(levelConfig) {
-  const initialWorm = cloneList(
-    levelConfig.worm || [
-      { row: 6, col: 3 },
-      { row: 6, col: 2 },
-      { row: 6, col: 1 },
-    ],
-  );
+  const initialWorm = resolveInitialWorm(levelConfig);
   const apples = cloneList(levelConfig.apples || []).map((a) => ({
     ...a,
     type: a.type || "normal",
@@ -305,7 +460,9 @@ export function gameReducer(state, action) {
       if (!path.length) {
         return {
           ...state,
-          specialEffectBanner: "No clear path found — try Undo or Booster!",
+          specialEffectBanner: state.previousState
+            ? "Blocked path! Tap UNDO to rewind or BOOST to clear traps."
+            : "Try moving toward the apples first to reach the portal!",
         };
       }
       return {
@@ -314,6 +471,7 @@ export function gameReducer(state, action) {
         hintPath: path,
         hintActive: true,
         hintsUsed: state.hintsUsed + 1,
+        specialEffectBanner: null,
       };
     }
 
@@ -325,7 +483,7 @@ export function gameReducer(state, action) {
         breakableBlocks: [],
         boostersUsed: state.boostersUsed + 1,
         specialEffectBanner:
-          "MAGIC BOOSTER! All Traps & Cracked Blocks Cleared!",
+          "MAGIC BOOSTER! All Spikes & Cracked Blocks Cleared!",
       };
     }
 
@@ -356,13 +514,13 @@ export function gameReducer(state, action) {
     case "FALL_STEP": {
       if (state.status !== "playing" || !state.falling) return state;
 
-      const fallenWorm = state.worm.map((seg) => ({
+      let fallenWorm = state.worm.map((seg) => ({
         row: seg.row + 1,
         col: seg.col,
       }));
 
-      // Snake fell below the screen -> Game Over by falling
-      if (fallenWorm.some((seg) => seg.row >= GRID_SIZE + 2)) {
+      // Snake fell below the screen -> Game Over
+      if (fallenWorm.some((seg) => seg.row >= GRID_SIZE + 1)) {
         return {
           ...state,
           worm: fallenWorm,
@@ -372,6 +530,7 @@ export function gameReducer(state, action) {
         };
       }
 
+      // Check spike or pit collision while falling
       if (fallenWorm.some((seg) => hasPos(state.spikes, seg.row, seg.col))) {
         return {
           ...state,
@@ -382,30 +541,106 @@ export function gameReducer(state, action) {
         };
       }
 
-      if (
-        samePos(fallenWorm[0], state.portal) &&
-        isObjectiveMet(state, fallenWorm)
-      ) {
-        const efficiency =
-          state.moves <= Math.ceil(state.moveLimit * 0.65) ? 3 : 2;
+      if (fallenWorm.some((seg) => hasPos(state.pits, seg.row, seg.col))) {
         return {
           ...state,
           worm: fallenWorm,
           falling: false,
-          status: "won",
-          stars: efficiency,
-          score: state.score + 500,
+          status: "lost",
+          failReason: "FELL_IN_PIT",
         };
       }
 
-      const landed = hasWormSupport(fallenWorm, state);
+      // Check mid-fall apple / key / rescue pickup by head
+      const head = fallenWorm[0];
+      const nextApples = cloneList(state.apples);
+      let nextCollected = state.collected;
+      let nextScore = state.score;
+      let nextMoveLimit = state.moveLimit;
+      let lastCollected = null;
+      let lastAppleType = null;
+      let banner = state.specialEffectBanner;
+
+      const fallAppleIdx = nextApples.findIndex((a) => samePos(a, head));
+      if (fallAppleIdx !== -1) {
+        const ate = nextApples[fallAppleIdx];
+        nextApples.splice(fallAppleIdx, 1);
+        nextCollected += 1;
+        lastCollected = `${ate.row}-${ate.col}`;
+        lastAppleType = ate.type;
+        fallenWorm = [...fallenWorm, { ...fallenWorm[fallenWorm.length - 1] }];
+        if (ate.type === "mega") {
+          fallenWorm.push({ ...fallenWorm[fallenWorm.length - 1] });
+          nextScore += 300;
+          banner = "MEGA APPLE! +2 Worm Length";
+        } else if (ate.type === "golden") {
+          nextScore += 250;
+          banner = "GOLDEN APPLE! +250 Score";
+        } else if (ate.type === "time") {
+          nextScore += 200;
+          nextMoveLimit += 5;
+          banner = "CHRONO APPLE! +5 Extra Moves";
+        } else if (ate.type === "mystery") {
+          nextScore += 500;
+          nextMoveLimit += 2;
+          banner = "MYSTERY APPLE! +500 Score & +2 Moves";
+        } else {
+          nextScore += 100;
+        }
+      }
+
+      let nextKey = state.keyItem ? { ...state.keyItem } : null;
+      let nextGates = cloneList(state.lockedGates);
+      if (nextKey && samePos(head, nextKey)) {
+        nextKey = null;
+        nextGates = [];
+        banner = "KEY COLLECTED! Gate Unlocked";
+      }
+
+      let nextRescue = state.rescueTarget ? { ...state.rescueTarget } : null;
+      if (nextRescue && samePos(head, nextRescue)) {
+        nextRescue = null;
+        nextScore += 300;
+        banner = "SPRITE RESCUED! Portal Ready";
+      }
+
+      const updatedFallState = {
+        ...state,
+        worm: fallenWorm,
+        apples: nextApples,
+        collected: nextCollected,
+        lockedGates: nextGates,
+        keyItem: nextKey,
+        rescueTarget: nextRescue,
+        score: nextScore,
+        moveLimit: nextMoveLimit,
+        lastCollected,
+        lastAppleType,
+        specialEffectBanner: banner,
+      };
+
+      if (
+        samePos(head, state.portal) &&
+        isObjectiveMet(updatedFallState, fallenWorm)
+      ) {
+        const efficiency =
+          state.moves <= Math.ceil(nextMoveLimit * 0.65) ? 3 : 2;
+        return {
+          ...updatedFallState,
+          falling: false,
+          status: "won",
+          stars: efficiency,
+          score: nextScore + 500,
+        };
+      }
+
+      const landed = hasWormSupport(fallenWorm, updatedFallState);
       const nextCheckpoint = landed
-        ? createCheckpointSnapshot({ ...state, worm: fallenWorm })
+        ? createCheckpointSnapshot(updatedFallState)
         : state.checkpoint;
 
       return {
-        ...state,
-        worm: fallenWorm,
+        ...updatedFallState,
         falling: !landed,
         checkpoint: nextCheckpoint,
       };
@@ -421,7 +656,7 @@ export function gameReducer(state, action) {
       let nextRow = head.row + delta.dr;
       let nextCol = head.col + delta.dc;
 
-      // If snake moves off the far outer edge of the full screen, trigger fall Game Over
+      // If snake moves off the far outer edge, trigger fall Game Over
       if (!inPlayArea(nextRow, nextCol)) {
         return {
           ...state,
@@ -440,13 +675,17 @@ export function gameReducer(state, action) {
         return { ...state, direction: action.direction };
       }
 
-      // Stone boulder push check
+      // Stone boulder push check (horizontal push only)
       let nextBlocks = cloneList(state.blocks);
+      let nextPits = cloneList(state.pits);
       const blockIdx = nextBlocks.findIndex(
         (b) => b.row === nextRow && b.col === nextCol,
       );
       if (blockIdx !== -1) {
-        const pushRow = nextRow + delta.dr;
+        if (delta.dr !== 0) {
+          return { ...state, direction: action.direction };
+        }
+        const pushRow = nextRow;
         const pushCol = nextCol + delta.dc;
         if (!inPlayArea(pushRow, pushCol)) {
           return { ...state, direction: action.direction };
@@ -465,6 +704,14 @@ export function gameReducer(state, action) {
           return { ...state, direction: action.direction };
         }
         nextBlocks[blockIdx] = { row: pushRow, col: pushCol };
+
+        // If pushed directly into a pit, fill the pit immediately!
+        const pushedPitIdx = nextPits.findIndex(
+          (p) => p.row === pushRow && p.col === pushCol,
+        );
+        if (pushedPitIdx !== -1) {
+          nextPits.splice(pushedPitIdx, 1);
+        }
       }
 
       const appleIdx = state.apples.findIndex(
@@ -532,6 +779,18 @@ export function gameReducer(state, action) {
         };
       }
 
+      // Black hole / Pit hazard collision
+      if (hasPos(nextPits, headAfter.row, headAfter.col)) {
+        return {
+          ...state,
+          worm: nextWorm,
+          direction: action.direction,
+          moves: state.moves + 1,
+          status: "lost",
+          failReason: "FELL_IN_PIT",
+        };
+      }
+
       // Apple collection & special effects
       const nextApples = cloneList(state.apples);
       let nextCollected = state.collected;
@@ -577,8 +836,9 @@ export function gameReducer(state, action) {
         banner = "SPRITE RESCUED! Portal Ready";
       }
 
-      nextBlocks = settleBlocks(
+      const settledRes = settleBlocks(
         nextBlocks,
+        nextPits,
         {
           platforms: state.platforms,
           breakableBlocks: state.breakableBlocks,
@@ -587,6 +847,20 @@ export function gameReducer(state, action) {
         },
         nextWorm,
       );
+      nextBlocks = settledRes.blocks;
+      nextPits = settledRes.pits;
+
+      // Advance hint path smoothly if player followed the suggested step
+      let nextHintPath = [];
+      let nextHint = null;
+      let nextHintActive = false;
+      if (state.hintActive && state.hintPath.length > 0) {
+        if (state.hintPath[0].direction === action.direction) {
+          nextHintPath = state.hintPath.slice(1);
+          nextHint = nextHintPath[0]?.direction || null;
+          nextHintActive = nextHintPath.length > 0;
+        }
+      }
 
       const nextMoves = state.moves + 1;
       const updatedState = {
@@ -594,6 +868,7 @@ export function gameReducer(state, action) {
         worm: nextWorm,
         direction: action.direction,
         blocks: nextBlocks,
+        pits: nextPits,
         apples: nextApples,
         collected: nextCollected,
         lockedGates: nextGates,
@@ -606,9 +881,9 @@ export function gameReducer(state, action) {
         lastCollected: ateApple ? `${ateApple.row}-${ateApple.col}` : null,
         lastAppleType: ateApple ? ateApple.type : null,
         specialEffectBanner: banner,
-        hint: null,
-        hintPath: [],
-        hintActive: false,
+        hint: nextHint,
+        hintPath: nextHintPath,
+        hintActive: nextHintActive,
       };
 
       // Check Portal Victory

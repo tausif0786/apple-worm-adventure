@@ -30,27 +30,27 @@ function getTierConfig(levelNum) {
   if (levelNum <= 20) {
     return {
       difficulty: "easy",
-      moveLimit: 42 - Math.floor((levelNum - 11) / 2),
+      moveLimit: 43 - Math.floor((levelNum - 11) / 2),
       spikeCount: levelNum >= 14 ? 2 : 1,
     };
   }
   if (levelNum <= 30) {
     return {
       difficulty: "medium",
-      moveLimit: 39 - Math.floor((levelNum - 21) / 2),
+      moveLimit: 40 - Math.floor((levelNum - 21) / 2),
       spikeCount: 2,
     };
   }
   if (levelNum <= 40) {
     return {
       difficulty: "hard",
-      moveLimit: 36 - Math.floor((levelNum - 31) / 2),
+      moveLimit: 38 - Math.floor((levelNum - 31) / 2),
       spikeCount: levelNum >= 35 ? 3 : 2,
     };
   }
   return {
     difficulty: "expert",
-    moveLimit: 33 - Math.floor((levelNum - 41) / 2),
+    moveLimit: 36 - Math.floor((levelNum - 41) / 2),
     spikeCount: 3,
   };
 }
@@ -68,15 +68,31 @@ function getLayoutSignature(lvl) {
     .map((x) => `${x.row},${x.col}`)
     .sort()
     .join(";");
-  return `${lvl.wormStart.row},${lvl.wormStart.col}|${lvl.portal.row},${lvl.portal.col}|${p}|${a}|${b}`;
+  const pits = lvl.pits
+    .map((x) => `${x.row},${x.col}`)
+    .sort()
+    .join(";");
+  return `${lvl.wormStart.row},${lvl.wormStart.col}|${lvl.portal.row},${lvl.portal.col}|${p}|${a}|${b}|${pits}`;
+}
+
+function buildInitialWormSegments(wormStart, direction = "right") {
+  const stepBack = direction === "left" ? 1 : -1;
+  return [
+    { row: wormStart.row, col: wormStart.col },
+    { row: wormStart.row, col: wormStart.col + stepBack },
+    { row: wormStart.row, col: wormStart.col + stepBack * 2 },
+  ];
 }
 
 function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
   const tier = getTierConfig(levelNum);
-  const shape = (levelNum * 3 + attempt) % 8;
-  const shift = (levelNum + attempt) % 2;
+  const chapter = Math.floor((levelNum - 1) / 10); // 0..4 across 50 levels
+  const archetype = (levelNum - 1 + attempt) % 10; // 10 distinct base archetypes
+  const cMod = chapter % 2; // 0 or 1 structural shift
+  const cStep = chapter % 3; // 0, 1, or 2 horizontal offset
 
   let wormStart = { row: 6, col: 2 };
+  let direction = "right";
   const platforms = [];
   const pits = [];
   const blocks = [];
@@ -96,24 +112,36 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
     }
   };
 
-  switch (shape) {
+  switch (archetype) {
     case 0: {
-      // Shape 0: Rightward Grove Staircase
+      // Archetype 0 (Levels 1, 11, 21, 31, 41): Ascending Grove Staircase
       wormStart = { row: 6, col: 2 };
-      addFloor();
+      direction = "right";
+      if (!options.noPit && chapter >= 2) {
+        addFloor([4]);
+        pits.push({ row: 7, col: 4 });
+        blocks.push({ row: 6, col: 3 });
+      } else {
+        addFloor();
+      }
       platforms.push(
-        { row: 5, col: 5 },
-        { row: 5, col: 6 },
-        { row: 3, col: 6 },
-        { row: 3, col: 7 },
+        { row: 5, col: 5 - cMod },
+        { row: 5, col: 6 - cMod },
+        { row: 3, col: 6 - cMod },
+        { row: 3, col: 7 - cMod },
       );
       rawApples = [
-        { row: 6, col: 4 },
-        { row: 4, col: 5 },
-        { row: 2, col: 6 },
+        { row: 6, col: chapter >= 2 ? 5 : 4 },
+        { row: 4, col: 5 - cMod },
+        { row: 2, col: 6 - cMod },
       ];
-      if (levelNum >= 11) rawApples.push({ row: 6, col: 6 });
-      portal = { row: 2, col: 7 };
+      if (chapter >= 1) {
+        platforms.push({ row: 1, col: 4 + cMod }, { row: 1, col: 5 + cMod });
+        rawApples.push({ row: 0, col: 4 + cMod });
+        portal = { row: 0, col: 5 + cMod };
+      } else {
+        portal = { row: 2, col: 7 };
+      }
       candidateSpikes = [
         { row: 6, col: 7 },
         { row: 6, col: 0 },
@@ -123,24 +151,34 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
     }
 
     case 1: {
-      // Shape 1: Leftward Sky Terrace (Start on Right, Climb Left)
-      wormStart = { row: 6, col: 6 };
-      addFloor();
+      // Archetype 1 (Levels 2, 12, 22, 32, 42): Westward Sky Climb (Right -> Left)
+      wormStart = { row: 6, col: 5 };
+      direction = "left";
+      if (!options.noPit && chapter >= 2) {
+        addFloor([3]);
+        pits.push({ row: 7, col: 3 });
+        blocks.push({ row: 6, col: 4 });
+      } else {
+        addFloor();
+      }
       platforms.push(
-        { row: 5, col: 2 },
-        { row: 5, col: 3 },
-        { row: 3, col: 1 },
-        { row: 3, col: 2 },
-        { row: 2, col: 0 },
+        { row: 5, col: 1 + cMod },
+        { row: 5, col: 2 + cMod },
+        { row: 3, col: 0 + cMod },
+        { row: 3, col: 1 + cMod },
       );
       rawApples = [
-        { row: 6, col: 3 },
-        { row: 4, col: 2 },
-        { row: 2, col: 1 },
-        { row: 1, col: 0 },
+        { row: 6, col: chapter >= 2 ? 2 : 3 },
+        { row: 4, col: 2 + cMod },
+        { row: 2, col: 1 + cMod },
       ];
-      portal = { row: 2, col: 0 };
-      if (rawApples[3].row === 1) portal = { row: 1, col: 1 };
+      if (chapter >= 1) {
+        platforms.push({ row: 1, col: 1 + cMod }, { row: 1, col: 2 + cMod });
+        rawApples.push({ row: 0, col: 1 + cMod });
+        portal = { row: 0, col: 2 + cMod };
+      } else {
+        portal = { row: 2, col: 0 };
+      }
       candidateSpikes = [
         { row: 6, col: 0 },
         { row: 6, col: 7 },
@@ -150,8 +188,45 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
     }
 
     case 2: {
-      // Shape 2: Center Canyon Stone Bridge
+      // Archetype 2 (Levels 3, 13, 23, 33, 43): Twin Island Split
+      wormStart = { row: 6, col: 3 };
+      direction = "right";
+      if (!options.noPit && chapter >= 3) {
+        addFloor([5]);
+        pits.push({ row: 7, col: 5 });
+        blocks.push({ row: 6, col: 4 });
+      } else {
+        addFloor();
+      }
+      platforms.push(
+        { row: 5, col: 0 },
+        { row: 5, col: 1 },
+        { row: 5, col: 6 },
+        { row: 5, col: 7 },
+        { row: 3, col: 3 + cStep },
+        { row: 3, col: 4 + cStep },
+        { row: 1, col: 4 + cStep },
+        { row: 1, col: 5 + cStep },
+      );
+      rawApples = [
+        { row: 4, col: 1 },
+        { row: 6, col: chapter >= 3 ? 6 : 5 },
+        { row: 2, col: 3 + cStep },
+        { row: 0, col: 4 + cStep },
+      ];
+      portal = { row: 0, col: 5 + cStep };
+      candidateSpikes = [
+        { row: 6, col: 7 },
+        { row: 6, col: 0 },
+        { row: 4, col: 6 },
+      ];
+      break;
+    }
+
+    case 3: {
+      // Archetype 3 (Levels 4, 14, 24, 34, 44): Canyon Stone Bridge
       wormStart = { row: 6, col: 2 };
+      direction = "right";
       if (!options.noPit) {
         addFloor([5]);
         pits.push({ row: 7, col: 5 });
@@ -162,56 +237,63 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
       platforms.push(
         { row: 5, col: 6 },
         { row: 5, col: 7 },
-        { row: 3, col: 5 },
-        { row: 3, col: 6 },
+        { row: 3, col: 4 + cMod },
+        { row: 3, col: 5 + cMod },
       );
       rawApples = [
         { row: 6, col: 3 },
         { row: 4, col: 6 },
-        { row: 2, col: 5 },
+        { row: 2, col: 4 + cMod },
       ];
-      if (levelNum >= 12) rawApples.push({ row: 6, col: 0 });
-      portal = { row: 2, col: 6 };
+      if (chapter >= 1) {
+        platforms.push({ row: 1, col: 5 + cMod }, { row: 1, col: 6 + cMod });
+        rawApples.push({ row: 0, col: 5 + cMod });
+        portal = { row: 0, col: 6 + cMod };
+      } else {
+        portal = { row: 2, col: 5 + cMod };
+      }
       candidateSpikes = [
         { row: 6, col: 7 },
-        { row: 6, col: 1 },
+        { row: 6, col: 0 },
         { row: 4, col: 5 },
       ];
       break;
     }
 
-    case 3: {
-      // Shape 3: Split Twin Islands (Left & Right Elevated Ledges)
-      wormStart = { row: 6, col: 3 };
+    case 4: {
+      // Archetype 4 (Levels 5, 15, 25, 35, 45): Central Tower Summit
+      wormStart = { row: 6, col: 2 };
+      direction = "right";
       addFloor();
       platforms.push(
-        { row: 5, col: 1 },
-        { row: 5, col: 2 },
-        { row: 5, col: 5 },
-        { row: 5, col: 6 },
-        { row: 3, col: 4 },
-        { row: 3, col: 5 },
-        { row: 2, col: 6 },
-        { row: 2, col: 7 },
+        { row: 5, col: 3 + cMod },
+        { row: 5, col: 4 + cMod },
+        { row: 4, col: 5 + cMod },
+        { row: 4, col: 6 + cMod },
+        { row: 2, col: 3 + cMod },
+        { row: 2, col: 4 + cMod },
+        { row: 1, col: 1 + cMod },
+        { row: 1, col: 2 + cMod },
       );
       rawApples = [
-        { row: 4, col: 1 },
-        { row: 6, col: 5 },
-        { row: 2, col: 4 },
-        { row: 1, col: 6 },
+        { row: 6, col: 5 + cMod },
+        { row: 4, col: 3 + cMod },
+        { row: 3, col: 5 + cMod },
+        { row: 0, col: 2 + cMod },
       ];
-      portal = { row: 1, col: 7 };
+      portal = { row: 0, col: 1 + cMod };
       candidateSpikes = [
         { row: 6, col: 7 },
         { row: 6, col: 0 },
-        { row: 4, col: 6 },
+        { row: 5, col: 7 },
       ];
       break;
     }
 
-    case 4: {
-      // Shape 4: West-Side Block Bridge & High Crown
+    case 5: {
+      // Archetype 5 (Levels 6, 16, 26, 36, 46): West-Side Boulder Bridge
       wormStart = { row: 6, col: 5 };
+      direction = "left";
       if (!options.noPit) {
         addFloor([2]);
         pits.push({ row: 7, col: 2 });
@@ -222,72 +304,51 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
       platforms.push(
         { row: 5, col: 0 },
         { row: 5, col: 1 },
-        { row: 3, col: 1 },
-        { row: 3, col: 2 },
-        { row: 1, col: 2 },
-        { row: 1, col: 3 },
+        { row: 3, col: 1 + cMod },
+        { row: 3, col: 2 + cMod },
+        { row: 1, col: 2 + cMod },
+        { row: 1, col: 3 + cMod },
       );
       rawApples = [
         { row: 6, col: 4 },
         { row: 4, col: 0 },
-        { row: 2, col: 1 },
-        { row: 0, col: 2 },
+        { row: 2, col: 1 + cMod },
+        { row: 0, col: 2 + cMod },
       ];
-      portal = { row: 0, col: 3 };
+      if (chapter >= 2) {
+        rawApples.push({ row: 4, col: 1 });
+      }
+      portal = { row: 0, col: 3 + cMod };
       candidateSpikes = [
         { row: 6, col: 7 },
         { row: 6, col: 0 },
-        { row: 4, col: 2 },
-      ];
-      break;
-    }
-
-    case 5: {
-      // Shape 5: Central Tower Summit
-      wormStart = { row: 6, col: 2 };
-      addFloor();
-      platforms.push(
-        { row: 5, col: 3 },
-        { row: 5, col: 4 },
-        { row: 4, col: 5 },
-        { row: 4, col: 6 },
-        { row: 2, col: 3 },
-        { row: 2, col: 4 },
-        { row: 1, col: 2 },
-      );
-      rawApples = [
-        { row: 6, col: 5 },
         { row: 4, col: 3 },
-        { row: 3, col: 6 },
-        { row: 1, col: 4 },
-      ];
-      portal = { row: 1, col: 3 };
-      candidateSpikes = [
-        { row: 6, col: 7 },
-        { row: 6, col: 0 },
-        { row: 5, col: 7 },
       ];
       break;
     }
 
     case 6: {
-      // Shape 6: Zig-Zag Cliff Ascent
+      // Archetype 6 (Levels 7, 17, 27, 37, 47): Zig-Zag Cliff Switchback
       wormStart = { row: 6, col: 2 };
+      direction = "right";
       addFloor();
       platforms.push(
-        { row: 5, col: 5 + shift },
-        { row: 4, col: 3 + shift },
-        { row: 4, col: 4 + shift },
-        { row: 2, col: 2 + shift },
-        { row: 2, col: 3 + shift },
+        { row: 5, col: 5 + cMod },
+        { row: 5, col: 6 + cMod },
+        { row: 4, col: 3 + cMod },
+        { row: 4, col: 4 + cMod },
+        { row: 2, col: 2 + cMod },
+        { row: 2, col: 3 + cMod },
+        { row: 1, col: 4 + cMod },
+        { row: 1, col: 5 + cMod },
       );
       rawApples = [
-        { row: 6, col: 4 },
-        { row: 4, col: 5 + shift },
-        { row: 3, col: 3 + shift },
-        { row: 1, col: 3 + shift },
+        { row: 6, col: 4 + cMod },
+        { row: 4, col: 5 + cMod },
+        { row: 3, col: 3 + cMod },
+        { row: 0, col: 4 + cMod },
       ];
-      portal = { row: 1, col: 2 + shift };
+      portal = { row: 0, col: 5 + cMod };
       candidateSpikes = [
         { row: 6, col: 7 },
         { row: 6, col: 0 },
@@ -296,9 +357,10 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
       break;
     }
 
-    default: {
-      // Shape 7: Double Ledge Overhang
-      wormStart = { row: 6, col: 3 };
+    case 7: {
+      // Archetype 7 (Levels 8, 18, 28, 38, 48): Double Ledge & East Pit
+      wormStart = { row: 6, col: 2 };
+      direction = "right";
       if (!options.noPit) {
         addFloor([6]);
         pits.push({ row: 7, col: 6 });
@@ -308,19 +370,19 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
       }
       platforms.push(
         { row: 5, col: 7 },
-        { row: 4, col: 4 },
-        { row: 4, col: 5 },
-        { row: 2, col: 2 },
-        { row: 2, col: 3 },
-        { row: 2, col: 4 },
+        { row: 4, col: 4 - cMod },
+        { row: 4, col: 5 - cMod },
+        { row: 2, col: 2 + cMod },
+        { row: 2, col: 3 + cMod },
+        { row: 2, col: 4 + cMod },
       );
       rawApples = [
         { row: 6, col: 4 },
-        { row: 3, col: 5 },
-        { row: 3, col: 4 },
-        { row: 1, col: 3 },
+        { row: 3, col: 5 - cMod },
+        { row: 1, col: 4 + cMod },
+        { row: 1, col: 2 + cMod },
       ];
-      portal = { row: 1, col: 2 };
+      portal = { row: 1, col: 3 + cMod };
       candidateSpikes = [
         { row: 6, col: 0 },
         { row: 6, col: 7 },
@@ -328,13 +390,88 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
       ];
       break;
     }
+
+    case 8: {
+      // Archetype 8 (Levels 9, 19, 29, 39, 49): Grand Pyramid Terraces
+      wormStart = { row: 6, col: 2 };
+      direction = "right";
+      if (!options.noPit && chapter >= 2) {
+        addFloor([4]);
+        pits.push({ row: 7, col: 4 });
+        blocks.push({ row: 6, col: 3 });
+      } else {
+        addFloor();
+      }
+      platforms.push(
+        { row: 5, col: 4 + cMod },
+        { row: 5, col: 5 + cMod },
+        { row: 5, col: 6 + cMod },
+        { row: 3, col: 3 + cMod },
+        { row: 3, col: 4 + cMod },
+        { row: 3, col: 5 + cMod },
+        { row: 1, col: 4 + cMod },
+      );
+      rawApples = [
+        { row: 6, col: 5 + cMod },
+        { row: 4, col: 6 + cMod },
+        { row: 2, col: 3 + cMod },
+        { row: 0, col: 4 + cMod },
+      ];
+      portal = { row: 2, col: 5 + cMod };
+      candidateSpikes = [
+        { row: 6, col: 0 },
+        { row: 6, col: 7 },
+        { row: 4, col: 3 },
+      ];
+      break;
+    }
+
+    default: {
+      // Archetype 9 (Levels 10, 20, 30, 40, 50): Citadel Chapter Boss Gauntlet
+      wormStart = { row: 6, col: 2 };
+      direction = "right";
+      if (!options.noPit) {
+        addFloor([5]);
+        pits.push({ row: 7, col: 5 });
+        blocks.push({ row: 6, col: 4 });
+      } else {
+        addFloor();
+      }
+      platforms.push(
+        { row: 5, col: 6 },
+        { row: 5, col: 7 },
+        { row: 4, col: 3 + cMod },
+        { row: 4, col: 4 + cMod },
+        { row: 2, col: 2 + cMod },
+        { row: 2, col: 3 + cMod },
+        { row: 1, col: 5 + cMod },
+        { row: 1, col: 6 + cMod },
+      );
+      rawApples = [
+        { row: 6, col: 3 },
+        { row: 4, col: 6 },
+        { row: 3, col: 3 + cMod },
+        { row: 1, col: 2 + cMod },
+        { row: 0, col: 5 + cMod },
+      ];
+      portal = { row: 0, col: 6 + cMod };
+      candidateSpikes = [
+        { row: 6, col: 0 },
+        { row: 6, col: 7 },
+        { row: 3, col: 6 },
+      ];
+      break;
+    }
   }
 
-  // Deduplicate apples
+  const worm = buildInitialWormSegments(wormStart, direction);
+  const wormKeys = new Set(worm.map((s) => `${s.row}-${s.col}`));
+
+  // Deduplicate apples and guarantee none overlap with worm body
   const seenAppleKeys = new Set();
   rawApples = rawApples.filter((a) => {
     const k = `${a.row}-${a.col}`;
-    if (seenAppleKeys.has(k)) return false;
+    if (seenAppleKeys.has(k) || wormKeys.has(k)) return false;
     seenAppleKeys.add(k);
     return true;
   });
@@ -343,12 +480,11 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
   const maxSpikes = options.noSpikes ? 0 : tier.spikeCount;
   for (const sp of candidateSpikes) {
     if (spikes.length >= maxSpikes) break;
+    const k = `${sp.row}-${sp.col}`;
     const busy =
+      wormKeys.has(k) ||
       pits.some((p) => p.row === sp.row && p.col === sp.col) ||
       blocks.some((b) => b.row === sp.row && b.col === sp.col) ||
-      (sp.row === wormStart.row &&
-        sp.col >= wormStart.col - 2 &&
-        sp.col <= wormStart.col + 1) ||
       (sp.row === portal.row && sp.col === portal.col) ||
       rawApples.some((a) => a.row === sp.row && a.col === sp.col) ||
       platforms.some((p) => p.row === sp.row && p.col === sp.col);
@@ -357,53 +493,36 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
     }
   }
 
-  // Advanced Obstacles (Ice Tiles, Breakable Blocks, Teleporters)
+  // Advanced Obstacles (Ice Tiles & Teleporters placed safely without soft-locking)
   const isCellFree = (r, c) =>
     r >= 0 &&
     r < BOARD_SIZE &&
     c >= 0 &&
     c < BOARD_SIZE &&
+    !wormKeys.has(`${r}-${c}`) &&
     !pits.some((p) => p.row === r && p.col === c) &&
     !blocks.some((b) => b.row === r && b.col === c) &&
-    !(
-      r === wormStart.row &&
-      c >= wormStart.col - 2 &&
-      c <= wormStart.col + 1
-    ) &&
     !(r === portal.row && c === portal.col) &&
     !rawApples.some((a) => a.row === r && a.col === c) &&
     !platforms.some((p) => p.row === r && p.col === c) &&
     !spikes.some((s) => s.row === r && s.col === c);
 
   if (!options.noAdvanced) {
-    if (levelNum >= 7 && levelNum % 3 === 1) {
+    if (levelNum >= 11 && levelNum % 4 === 1) {
       for (let c = 1; c <= 6; c++) {
-        if (isCellFree(6, c)) {
+        if (isCellFree(6, c) && isCellFree(6, c + 1) && isCellFree(6, c - 1)) {
           iceTiles.push({ row: 6, col: c });
           break;
         }
       }
     }
 
-    if (levelNum >= 10 && levelNum % 3 === 2) {
-      for (let c = 1; c <= 6; c++) {
-        if (
-          isCellFree(6, c) &&
-          !iceTiles.some((i) => i.row === 6 && i.col === c)
-        ) {
-          breakableBlocks.push({ row: 6, col: c });
-          break;
-        }
-      }
-    }
-
-    if (levelNum >= 15 && levelNum % 4 === 3) {
+    if (levelNum >= 21 && levelNum % 5 === 2) {
       const freeCells = [];
       for (let c = 0; c < BOARD_SIZE; c++) {
         if (
           isCellFree(6, c) &&
-          !iceTiles.some((i) => i.row === 6 && i.col === c) &&
-          !breakableBlocks.some((b) => b.row === 6 && b.col === c)
+          !iceTiles.some((i) => i.row === 6 && i.col === c)
         ) {
           freeCells.push({ row: 6, col: c });
         }
@@ -436,9 +555,6 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
         (cell) =>
           isCellFree(cell.row, cell.col) &&
           !iceTiles.some((i) => i.row === cell.row && i.col === cell.col) &&
-          !breakableBlocks.some(
-            (b) => b.row === cell.row && b.col === cell.col,
-          ) &&
           !teleporters.some((t) => t.row === cell.row && t.col === cell.col),
       );
 
@@ -446,6 +562,7 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
     const kCell = freeFloorCell();
     const gCol = portal.col === 7 ? 6 : portal.col + 1;
     const gBusy =
+      wormKeys.has(`${portal.row}-${gCol}`) ||
       rawApples.some((a) => a.row === portal.row && a.col === gCol) ||
       platforms.some((p) => p.row === portal.row && p.col === gCol);
     if (kCell && !gBusy) {
@@ -463,9 +580,7 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
   }));
 
   const occupied = new Set([
-    `${wormStart.row}-${wormStart.col}`,
-    `${wormStart.row}-${wormStart.col - 1}`,
-    `${wormStart.row}-${wormStart.col - 2}`,
+    ...wormKeys,
     `${portal.row}-${portal.col}`,
     ...apples.map((a) => `${a.row}-${a.col}`),
     ...platforms.map((p) => `${p.row}-${p.col}`),
@@ -492,6 +607,8 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
     moveLimit: tier.moveLimit,
     targetLength: objective === "length" ? 3 + apples.length : 0,
     wormStart,
+    direction,
+    worm,
     apples,
     portal,
     platforms,
@@ -511,11 +628,7 @@ function generateCandidateLevel(levelNum, attempt, raw = {}, options = {}) {
 function isSolvableWithSolver(levelObj) {
   const route = solveLevelRoute({
     levelId: levelObj.id,
-    worm: [
-      levelObj.wormStart,
-      { row: levelObj.wormStart.row, col: levelObj.wormStart.col - 1 },
-      { row: levelObj.wormStart.row, col: levelObj.wormStart.col - 2 },
-    ],
+    worm: levelObj.worm,
     apples: levelObj.apples,
     blocks: levelObj.blocks,
     platforms: levelObj.platforms,
@@ -547,12 +660,12 @@ export function normalizeLevel(raw) {
     return resolvedLevelCache.get(levelNum);
   }
 
-  for (let attempt = 0; attempt < 40; attempt++) {
+  for (let attempt = 0; attempt < 30; attempt++) {
     const candidate = generateCandidateLevel(levelNum, attempt, raw, {
       noAdvanced: attempt >= 10,
-      noSpikes: attempt >= 20,
-      noPit: attempt >= 30,
-      forceObjective: attempt >= 15 ? "reach_portal" : undefined,
+      noSpikes: attempt >= 15,
+      noPit: attempt >= 20,
+      forceObjective: attempt >= 12 ? "reach_portal" : undefined,
     });
 
     const sig = getLayoutSignature(candidate);
@@ -565,7 +678,7 @@ export function normalizeLevel(raw) {
     }
   }
 
-  const fallback = generateCandidateLevel(levelNum, levelNum + 99, raw, {
+  const fallback = generateCandidateLevel(levelNum, levelNum % 10, raw, {
     noAdvanced: true,
     noSpikes: true,
     noPit: true,

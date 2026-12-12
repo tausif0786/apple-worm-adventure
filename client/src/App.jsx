@@ -25,6 +25,7 @@ import { soundManager } from "./utils/soundManager";
 const LAST_LEVEL_KEY = "apple_worm_last_level";
 const UNLOCKED_LEVEL_KEY = "apple_worm_unlocked_level";
 const COMPLETED_LEVELS_KEY = "apple_worm_completed_levels";
+const LOCAL_WALLET_OFFSET_KEY = "aw_local_wallet_offset";
 
 const WORLD_CHAPTERS = [
   {
@@ -135,9 +136,13 @@ const getSavedCompletedLevels = () => {
   }
 };
 
+const getSavedWalletOffset = () => {
+  const val = Number(localStorage.getItem(LOCAL_WALLET_OFFSET_KEY));
+  return Number.isFinite(val) ? val : 0;
+};
+
 function AnimatedWormShowcase({ skin, size = "md" }) {
-  const tileClass =
-    size === "lg" ? "h-14 w-14 sm:h-16 sm:w-16" : "h-11 w-11 sm:h-12 sm:w-12";
+  const tilePx = size === "lg" ? 52 : 42;
 
   const segments = [
     { type: "tail", connectDir: "right" },
@@ -147,7 +152,7 @@ function AnimatedWormShowcase({ skin, size = "md" }) {
   ];
 
   return (
-    <div className="relative flex items-center justify-center py-3">
+    <div className="relative flex items-center justify-center overflow-hidden py-3">
       <div
         className="pointer-events-none absolute inset-0 rounded-full opacity-35 blur-xl"
         style={{
@@ -161,7 +166,11 @@ function AnimatedWormShowcase({ skin, size = "md" }) {
         }}
       >
         {segments.map((segProps, idx) => (
-          <div key={idx} className={`${tileClass} shrink-0`}>
+          <div
+            key={idx}
+            className="shrink-0"
+            style={{ width: `${tilePx}px`, height: `${tilePx}px` }}
+          >
             <WormPiece
               segmentProps={segProps}
               skinId={skin.id}
@@ -213,7 +222,8 @@ function App() {
     }
   });
   const [wotmNotice, setWotmNotice] = useState("");
-  const [localWalletOffset, setLocalWalletOffset] = useState(0);
+  const [localWalletOffset, setLocalWalletOffset] =
+    useState(getSavedWalletOffset);
 
   useEffect(() => {
     syncDocumentMetadata();
@@ -285,7 +295,12 @@ function App() {
     localStorage.setItem(COMPLETED_LEVELS_KEY, JSON.stringify(completedLevels));
   }, [completedLevels]);
 
+  useEffect(() => {
+    localStorage.setItem(LOCAL_WALLET_OFFSET_KEY, String(localWalletOffset));
+  }, [localWalletOffset]);
+
   const handleLevelComplete = (completedLevel) => {
+    const isFirstTime = !completedLevels.includes(completedLevel);
     setCompletedLevels((previous) =>
       previous.includes(completedLevel)
         ? previous
@@ -294,6 +309,13 @@ function App() {
     setUnlockedLevel((previous) =>
       Math.min(50, Math.max(previous, completedLevel + 1)),
     );
+
+    if (!user) {
+      const rewardCoins = isFirstTime
+        ? (economyConfig?.levelCompletionCoins ?? 25)
+        : 10;
+      setLocalWalletOffset((prev) => prev + rewardCoins);
+    }
   };
 
   const handleLogout = async () => {
@@ -309,12 +331,6 @@ function App() {
     const targetLevel = typeof lvl === "number" ? lvl : unlockedLevel;
     setSelectedLevel(targetLevel);
     setActivePanel("play");
-    if (
-      !document.fullscreenElement &&
-      document.documentElement.requestFullscreen
-    ) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    }
   };
 
   const displayCoins = Math.max(
@@ -456,93 +472,150 @@ function App() {
         <div className="absolute bottom-0 left-1/3 h-80 w-80 rounded-full bg-cyan-500/15 blur-[110px]" />
       </div>
 
-      <header className="relative z-10 mx-auto flex w-full max-w-6xl shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/40 bg-gradient-to-br from-emerald-500/30 to-cyan-500/20 text-xl shadow-lg">
-            🍎
+      {/* ===== RESPONSIVE HEADER (COMPACT SINGLE-ROW CONTROLS ON MOBILE PORTRAIT) ===== */}
+      <header className="relative z-10 mx-auto flex w-full max-w-6xl shrink-0 flex-col gap-2.5 px-4 py-3 sm:px-6 md:flex-row md:items-center md:justify-between">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-400/40 bg-gradient-to-br from-emerald-500/30 to-cyan-500/20 text-xl shadow-lg">
+              🍎
+            </div>
+            <div>
+              <div className="text-sm font-black tracking-wider text-emerald-300 sm:text-lg">
+                {GAME_NAME}
+              </div>
+              <div className="text-[10px] font-bold tracking-widest text-cyan-300/75">
+                ARCADE PUZZLE EDITION · v2.5
+              </div>
+            </div>
           </div>
-          <div>
-            <div className="text-sm font-black tracking-wider text-emerald-300 sm:text-lg">
-              {GAME_NAME}
-            </div>
-            <div className="text-[10px] font-bold tracking-widest text-cyan-300/75">
-              ARCADE PUZZLE EDITION · v2.5
-            </div>
+
+          <div className="flex items-center gap-1 rounded-xl border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-black text-amber-300 md:hidden">
+            ★ {totalEarnedStars}/150
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="hidden items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-xs font-black text-amber-300 sm:flex">
+        <div className="flex w-full flex-wrap items-center justify-between gap-1.5 md:w-auto md:justify-end md:gap-2">
+          <div className="hidden items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-xs font-black text-amber-300 md:flex">
             ★ {totalEarnedStars}/150
           </div>
 
-          <button
-            type="button"
-            onClick={() => setActivePanel(user ? "wallet" : "wotm")}
-            className="flex items-center gap-1.5 rounded-xl border border-amber-300/40 bg-gradient-to-r from-amber-500/20 to-orange-500/20 px-3 py-1.5 text-xs font-black text-amber-200 shadow transition hover:scale-105"
-          >
-            💰 {displayCoins}
-          </button>
-
-          {user ? (
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={handleLogout}
-              className="rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold hover:bg-rose-500/30"
+              style={{
+                height: "32px",
+                minWidth: "auto",
+                padding: "0 10px",
+                boxSizing: "border-box",
+              }}
+              onClick={() => setActivePanel(user ? "wallet" : "wotm")}
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl border border-amber-300/40 bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-xs font-black text-amber-200 shadow transition hover:scale-105"
             >
-              Logout
+              💰 {displayCoins}
             </button>
-          ) : (
+
+            {user ? (
+              <button
+                type="button"
+                style={{
+                  height: "32px",
+                  minWidth: "auto",
+                  padding: "0 10px",
+                  boxSizing: "border-box",
+                }}
+                onClick={handleLogout}
+                className="inline-flex items-center whitespace-nowrap rounded-xl border border-white/15 bg-white/10 text-xs font-bold hover:bg-rose-500/30"
+              >
+                Logout
+              </button>
+            ) : (
+              <button
+                type="button"
+                style={{
+                  height: "32px",
+                  minWidth: "auto",
+                  padding: "0 10px",
+                  boxSizing: "border-box",
+                }}
+                onClick={() => setActivePanel("auth")}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl border border-emerald-300/40 bg-emerald-500/20 text-xs font-black text-emerald-200 hover:bg-emerald-500/30"
+              >
+                🔐 Sign In
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setActivePanel("auth")}
-              className="rounded-xl border border-emerald-300/40 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-black text-emerald-200 hover:bg-emerald-500/30"
+              style={{
+                width: "32px",
+                height: "32px",
+                minWidth: "32px",
+                maxWidth: "32px",
+                flex: "0 0 32px",
+                padding: 0,
+                boxSizing: "border-box",
+              }}
+              onClick={() => {
+                soundManager.playClick();
+                setSoundEnabled((prev) => !prev);
+              }}
+              aria-label="Toggle Sound"
+              className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/10 text-xs transition hover:bg-white/20"
             >
-              🔐 Sign In
+              {soundEnabled ? "🔊" : "🔈"}
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              soundManager.playClick();
-              setSoundEnabled((prev) => !prev);
-            }}
-            aria-label="Toggle Sound"
-            className="rounded-xl border border-white/15 bg-white/10 p-2 text-sm transition hover:bg-white/20"
-          >
-            {soundEnabled ? "🔊" : "🔈"}
-          </button>
+            <button
+              type="button"
+              style={{
+                width: "32px",
+                height: "32px",
+                minWidth: "32px",
+                maxWidth: "32px",
+                flex: "0 0 32px",
+                padding: 0,
+                boxSizing: "border-box",
+              }}
+              onClick={() => setActivePanel("help")}
+              aria-label="Help"
+              className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/10 text-xs transition hover:bg-white/20"
+            >
+              📖
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActivePanel("help")}
-            aria-label="Help"
-            className="rounded-xl border border-white/15 bg-white/10 p-2 text-sm transition hover:bg-white/20"
-          >
-            📖
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActivePanel("settings")}
-            aria-label="Settings"
-            className="rounded-xl border border-white/15 bg-white/10 p-2 text-sm transition hover:bg-white/20"
-          >
-            ⚙️
-          </button>
+            <button
+              type="button"
+              style={{
+                width: "32px",
+                height: "32px",
+                minWidth: "32px",
+                maxWidth: "32px",
+                flex: "0 0 32px",
+                padding: 0,
+                boxSizing: "border-box",
+              }}
+              onClick={() => setActivePanel("settings")}
+              aria-label="Settings"
+              className="inline-flex items-center justify-center rounded-xl border border-white/15 bg-white/10 text-xs transition hover:bg-white/20"
+            >
+              ⚙️
+            </button>
+          </div>
         </div>
       </header>
 
-      <section className="relative z-10 mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 items-center gap-6 px-4 py-4 sm:px-6 lg:grid-cols-12">
-        <div className="flex flex-col gap-4 lg:col-span-7">
+      {/* ===== MAIN HERO & WOTM SHOWCASE ===== */}
+      <section className="relative z-10 mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 items-center gap-5 px-4 py-3 sm:px-6 lg:grid-cols-12 lg:gap-6 lg:py-4">
+        <div className="flex flex-col gap-3.5 lg:col-span-7 lg:gap-4">
           <div className="inline-flex w-fit items-center gap-2 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-1 text-[11px] font-extrabold tracking-widest text-cyan-200">
             <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
             {currentWorld.title} · STAGE {unlockedLevel}/50
           </div>
 
           <div>
-            <h1 className="bg-gradient-to-r from-emerald-300 via-teal-200 to-cyan-300 bg-clip-text text-3xl font-black leading-tight tracking-tight text-transparent drop-shadow sm:text-5xl">
+            <h1 className="bg-gradient-to-r from-emerald-300 via-teal-200 to-cyan-300 bg-clip-text text-2xl font-black leading-tight tracking-tight text-transparent drop-shadow sm:text-4xl lg:text-5xl">
               SLITHER, SOLVE & CONQUER THE GROVE
             </h1>
             <p className="mt-2 max-w-xl text-xs leading-relaxed text-slate-300 sm:text-sm">
@@ -552,11 +625,11 @@ function App() {
             </p>
           </div>
 
-          <div className="flex flex-col gap-3 sm:flex-row">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:gap-3">
             <button
               type="button"
               onClick={() => enterPlayMode()}
-              className="aw-btn-shine aw-animate-glow flex flex-1 items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-emerald-500 via-green-500 to-teal-500 px-6 py-4 text-base font-black tracking-wide text-slate-950 shadow-2xl transition hover:-translate-y-0.5 sm:text-lg"
+              className="aw-btn-shine aw-animate-glow flex flex-1 items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-emerald-500 via-green-500 to-teal-500 px-6 py-3.5 text-base font-black tracking-wide text-slate-950 shadow-2xl transition hover:-translate-y-0.5 sm:py-4 sm:text-lg"
             >
               <span className="text-xl">▶</span>
               PLAY LEVEL {unlockedLevel}
@@ -568,7 +641,7 @@ function App() {
                 soundManager.playClick();
                 setActivePanel("levels");
               }}
-              className="flex items-center justify-center gap-2 rounded-2xl border border-cyan-300/35 bg-slate-900/80 px-5 py-4 text-sm font-black text-cyan-200 shadow-lg transition hover:border-cyan-300 hover:bg-slate-800"
+              className="flex items-center justify-center gap-2 rounded-2xl border border-cyan-300/35 bg-slate-900/80 px-5 py-3.5 text-sm font-black text-cyan-200 shadow-lg transition hover:border-cyan-300 hover:bg-slate-800 sm:py-4"
             >
               🗺️ CHAPTERS ({unlockedLevel}/50)
             </button>
@@ -590,10 +663,10 @@ function App() {
                     setActivePanel(item.action);
                   }
                 }}
-                className="aw-gaming-card group flex flex-col items-start rounded-2xl p-3.5 text-left transition duration-200 hover:-translate-y-1 hover:border-emerald-400/50"
+                className="aw-gaming-card group flex flex-col items-start rounded-2xl p-3 text-left transition duration-200 hover:-translate-y-1 hover:border-emerald-400/50 sm:p-3.5"
               >
-                <div className="mb-1.5 flex w-full items-center justify-between">
-                  <span className="text-2xl transition-transform group-hover:scale-110">
+                <div className="mb-1 flex w-full items-center justify-between sm:mb-1.5">
+                  <span className="text-xl transition-transform group-hover:scale-110 sm:text-2xl">
                     {item.icon}
                   </span>
                   <span className="text-[10px] font-bold text-slate-400 group-hover:text-emerald-300">
@@ -603,15 +676,17 @@ function App() {
                 <div className="text-xs font-black text-white sm:text-sm">
                   {item.label}
                 </div>
-                <div className="text-[11px] text-slate-400">{item.sub}</div>
+                <div className="text-[10.5px] text-slate-400 sm:text-[11px]">
+                  {item.sub}
+                </div>
               </button>
             ))}
           </div>
         </div>
 
         <div className="lg:col-span-5">
-          <div className="aw-gaming-card relative overflow-hidden rounded-3xl p-5 sm:p-6">
-            <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="aw-gaming-card relative overflow-hidden rounded-3xl p-4 sm:p-6">
+            <div className="mb-2.5 flex items-center justify-between gap-2 sm:mb-3">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-1 text-[10px] font-black tracking-widest text-amber-300">
                 👑 WOTM · WORM OF THE MATCH
               </span>
@@ -620,9 +695,9 @@ function App() {
               </span>
             </div>
 
-            <div className="aw-animate-float my-2 rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900/90 to-slate-950/95 p-4 text-center shadow-inner">
+            <div className="aw-animate-float my-2 rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900/90 to-slate-950/95 p-3.5 text-center shadow-inner sm:p-4">
               <AnimatedWormShowcase skin={activeSkin} size="lg" />
-              <div className="mt-2 text-lg font-black tracking-wide text-white sm:text-xl">
+              <div className="mt-1.5 text-base font-black tracking-wide text-white sm:mt-2 sm:text-xl">
                 {activeSkin.name}
               </div>
               <div className="text-xs font-semibold text-cyan-300">
@@ -630,7 +705,7 @@ function App() {
               </div>
             </div>
 
-            <div className="my-3 grid grid-cols-3 gap-2 text-center">
+            <div className="my-2.5 grid grid-cols-3 gap-2 text-center sm:my-3">
               <div className="rounded-xl border border-white/10 bg-white/5 p-2">
                 <div className="text-[10px] font-bold text-slate-400">PERK</div>
                 <div className="text-xs font-black text-emerald-300">
@@ -665,7 +740,7 @@ function App() {
                     type="button"
                     title={`${skin.name} (${isOwned ? "Owned" : `${skin.price} Coins`})`}
                     onClick={() => handleWotmEquipOrUnlock(skin)}
-                    className={`relative h-8 w-8 rounded-full border-2 transition ${
+                    className={`relative h-8 w-8 shrink-0 rounded-full border-2 transition ${
                       isEquipped
                         ? "scale-115 border-white shadow-[0_0_14px_rgba(255,255,255,0.8)]"
                         : "border-white/25 opacity-75 hover:scale-105 hover:opacity-100"
@@ -704,12 +779,13 @@ function App() {
         </div>
       </section>
 
-      <footer className="relative z-10 py-2.5 text-center text-[10px] font-bold tracking-[0.2em] text-slate-400">
+      <footer className="relative z-10 px-4 py-2.5 text-center text-[10px] font-bold tracking-[0.18em] text-slate-400">
         {user
           ? `PLAYER: ${user.name.toUpperCase()} · VELOOP REWARD ENGINE CONNECTED`
           : "GUEST MODE ACTIVE · SIGN IN TO SYNC CLOUD PROGRESS & LEADERBOARD"}
       </footer>
 
+      {/* ===== MODAL OVERLAYS (PORTRAIT & DESKTOP OPTIMIZED) ===== */}
       {activePanel !== "home" && (
         <div className="fixed inset-0 z-30 flex items-center justify-center overflow-y-auto bg-black/80 p-3 backdrop-blur-md sm:p-5">
           {activePanel === "auth" ? (
@@ -722,17 +798,17 @@ function App() {
               onBack={() => setActivePanel("home")}
             />
           ) : (
-            <div className="aw-gaming-card relative my-auto w-full max-w-3xl rounded-3xl p-5 text-center sm:p-7">
+            <div className="aw-gaming-card relative my-auto max-h-[88dvh] w-full max-w-3xl overflow-y-auto rounded-3xl p-4 text-center sm:p-7">
               <button
                 type="button"
                 onClick={() => setActivePanel("home")}
                 aria-label="Close popup"
-                className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-white/10 text-base font-bold text-white transition hover:bg-rose-500"
+                className="absolute right-3.5 top-3.5 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-white/10 text-base font-bold text-white transition hover:bg-rose-500 sm:right-4 sm:top-4"
               >
                 ✕
               </button>
 
-              <h2 className="mb-4 pr-10 text-lg font-black tracking-wide text-emerald-300 sm:text-2xl">
+              <h2 className="mb-4 pr-10 text-base font-black tracking-wide text-emerald-300 sm:text-2xl">
                 {panelTitles[activePanel]}
               </h2>
 
@@ -789,7 +865,7 @@ function App() {
                       </div>
                     )}
 
-                    <div className="grid max-h-80 grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
+                    <div className="grid max-h-[54dvh] grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
                       {WORM_SKINS.map((skin) => {
                         const owned = ownedSkins.includes(skin.id);
                         const equipped = activeSkinId === skin.id;
@@ -832,7 +908,7 @@ function App() {
                             <button
                               type="button"
                               onClick={() => handleWotmEquipOrUnlock(skin)}
-                              className={`mt-3 w-full rounded-xl py-2 text-xs font-black tracking-wider transition ${
+                              className={`mt-3 w-full rounded-xl py-2.5 text-xs font-black tracking-wider transition ${
                                 equipped
                                   ? "bg-emerald-500 text-slate-950"
                                   : owned
@@ -1030,7 +1106,7 @@ function App() {
                           </span>
                         </div>
 
-                        <div className="grid max-h-72 grid-cols-5 gap-2.5 overflow-y-auto pr-1">
+                        <div className="grid max-h-[48dvh] grid-cols-5 gap-2 overflow-y-auto pr-1 sm:gap-2.5">
                           {filteredLevels.map((lvl) => {
                             const levelNum = lvl.id;
                             const unlocked = levelNum <= unlockedLevel;
